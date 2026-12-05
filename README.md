@@ -23,7 +23,7 @@ RabbitMQ management UI: http://localhost:15672 (guest/guest).
 
 ## Decisions so far
 
-- **Idempotency:** `SET idem:{key} {job_id} NX GET EX 86400` claims the key, or returns the job that already holds it, in one atomic step. A repeated request gets the same job and does not enqueue again. If the broker is down, the API frees the key and returns 503, so the client can retry with the same key. Reusing a key with a different query returns the original job (the key wins, as with Stripe).
+- **Idempotency:** `SET idem:{key} {job_id} NX GET EX 86400` claims the key, or returns the job that already holds it, in one atomic step. A repeated request gets the same job and does not enqueue again. If the broker is down, the API frees the key and returns 503, so the client can retry with the same key. Reusing a key with a different query also returns the original job: nothing checks that the query matches. Stripe rejects that case with an error, which is a possible improvement.
 - **The API never imports agent code.** It publishes by task name (`send_task("run_agent")`), so it cannot call the LLM.
 - **Worker settings:** `acks_late` + `reject_on_worker_lost` + `prefetch_multiplier=1`. A worker that dies mid-job leaves the message unacked, and RabbitMQ redelivers it.
 - **Redelivery is safe:** the task skips jobs that already `succeeded`. Otherwise it reads the LangGraph checkpoint (`thread_id = job_id`): if the graph stopped midway, it resumes with `invoke(None)`; if the graph finished, it only records the result.
