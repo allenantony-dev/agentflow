@@ -1,0 +1,30 @@
+[project]
+name = "agentflow"
+version = "0.1.0"
+description = "Async, event-driven multi-agent service: FastAPI + RabbitMQ + Celery + LangGraph"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.165.2",
+    "uvicorn==0.55.0",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "celery==5.7.0",
+    "redis==8.2.0",
+    "pymongo==4.20.2",
+    "langgraph==1.2.25",
+    "langchain==1.5.2",
+    "langchain-google-genai==4.5.4",
+    "langgraph-checkpoint-postgres==3.2.1",
+    "psycopg[binary]==3.3.9",
+    "psycopg-pool==3.3.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "httpx==0.29.0"]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["app", "worker", "agents", "store"]

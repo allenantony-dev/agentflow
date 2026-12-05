@@ -1,0 +1,38 @@
+from datetime import UTC, datetime
+from functools import cache
+from typing import Any
+
+from pymongo import MongoClient
+from pymongo.collection import Collection
+
+from app.config import settings
+from app.schemas import Status
+
+
+@cache
+def jobs() -> Collection[dict[str, Any]]:
+    # Created lazily: MongoClient is not fork-safe, and Celery forks its pool after importing this module.
+    client: MongoClient[dict[str, Any]] = MongoClient(settings.mongo_url, serverSelectionTimeoutMS=3000)
+    return client[settings.mongo_db]["jobs"]
+
+
+def create_job(job_id: str, query: str) -> dict[str, Any]:
+    doc = {
+        "_id": job_id,
+        "query": query,
+        "status": "queued",
+        "steps": [],
+        "answer": None,
+        "error": None,
+        "created_at": datetime.now(UTC),
+    }
+    jobs().insert_one(doc)
+    return doc
+
+
+def get_job(job_id: str) -> dict[str, Any] | None:
+    return jobs().find_one({"_id": job_id})
+
+
+def update_job(job_id: str, status: Status, **fields: Any) -> None:
+    jobs().update_one({"_id": job_id}, {"$set": {"status": status, **fields}})
