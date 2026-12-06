@@ -1,10 +1,13 @@
 import json
+import logging
 from typing import Any
 
-from redis import Redis
+from redis import Redis, RedisError
 from redis.asyncio import Redis as AsyncRedis
 
 from app.config import settings
+
+log = logging.getLogger(__name__)
 
 # redis-py's connection pool is fork-safe (it reconnects in a forked child), so a module-level client is fine.
 client = Redis.from_url(settings.redis_url, decode_responses=True, socket_timeout=5)
@@ -17,5 +20,8 @@ def events_channel(job_id: str) -> str:
 
 
 def publish_event(job_id: str, event: dict[str, Any]) -> None:
-    # Pub/sub is fire-and-forget: nobody listening means the event is dropped. Mongo stays the source of truth.
-    client.publish(events_channel(job_id), json.dumps(event))
+    # Best-effort: live events are a convenience, so a Redis blip must never fail a job. Mongo is the source of truth.
+    try:
+        client.publish(events_channel(job_id), json.dumps(event))
+    except RedisError:
+        log.warning("could not publish event", extra={"event": event})

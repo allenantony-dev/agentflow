@@ -80,6 +80,15 @@ services:
       <<: *deps
       ingest: { condition: service_completed_successfully }
 
+  # Test only (docker compose --profile test): stands in for the GitHub API. http.server ignores the query
+  # string and serves tests/github_stub/search/issues for GET /search/issues?q=...
+  github-stub:
+    image: python:3.12-slim
+    profiles: [test]
+    stop_signal: SIGINT  # http.server exits on Ctrl-C; as PID 1 it ignores SIGTERM
+    command: python -m http.server 8080 --directory /stub
+    volumes: ["./tests/github_stub:/stub:ro"]
+
 volumes:
   pgdata:
   mongodata:

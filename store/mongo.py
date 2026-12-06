@@ -12,7 +12,10 @@ from app.schemas import Status
 @cache
 def jobs() -> Collection[dict[str, Any]]:
     # Created lazily: MongoClient is not fork-safe, and Celery forks its pool after importing this module.
-    client: MongoClient[dict[str, Any]] = MongoClient(settings.mongo_url, serverSelectionTimeoutMS=3000)
+    # Timeouts on every call: a stalled Mongo raises (and the job retries) instead of hanging the worker.
+    client: MongoClient[dict[str, Any]] = MongoClient(
+        settings.mongo_url, serverSelectionTimeoutMS=3000, connectTimeoutMS=3000, socketTimeoutMS=5000
+    )
     return client[settings.mongo_db]["jobs"]
 
 
