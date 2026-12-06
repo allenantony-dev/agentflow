@@ -20,8 +20,10 @@ jobs:
 
       - name: Start the stack
         run: |
+          # Returns only after the one-shot ingest has finished: the worker depends on it completing successfully,
+          # and `up` fails if ingest does. (`docker compose wait ingest` is not needed, and on older Compose it
+          # errors once ingest has already exited.)
           docker compose up -d --build
-          docker compose wait ingest  # one-shot: embeds and indexes the repo, exits 0 when done
           for i in $(seq 1 60); do curl -fsS localhost:8000/health && exit 0; sleep 2; done
           exit 1
 
