@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from agents.llm import get_llm
+from agents.llm import cached_llm_call, get_llm
 from agents.state import AgentState
 from store.tracking import tracked
 
@@ -19,8 +19,10 @@ class RouteDecision(BaseModel):
 
 @tracked("router")
 def router(state: AgentState) -> AgentState:
-    decision = get_llm().with_structured_output(RouteDecision).invoke(
-        [("system", PROMPT), ("human", state["query"])]
-    )
-    assert isinstance(decision, RouteDecision)
+    def ask() -> dict[str, str]:
+        decision = get_llm().with_structured_output(RouteDecision).invoke([("system", PROMPT), ("human", state["query"])])
+        assert isinstance(decision, RouteDecision)
+        return decision.model_dump()
+
+    decision = RouteDecision.model_validate(cached_llm_call(ask))
     return {"route": decision.route, "route_reason": decision.reason}

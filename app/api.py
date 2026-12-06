@@ -1,25 +1,37 @@
+import json
+from collections.abc import AsyncIterable
 from typing import Any
 from uuid import uuid4
 
 import psycopg
-from celery import Celery
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.config import settings
+from app.logs import setup_logging
 from app.schemas import JobRequest, JobStatus
 from store import mongo
+from store.redis import async_client, events_channel, publish_event
 from store.redis import client as redis
+from worker.celery_app import app as celery  # the Celery app object only; worker.tasks (agent code) is never imported
 
+setup_logging()
 app = FastAPI(title="AgentFlow")
 
-# The API only publishes messages by task name. It never imports the agent code, so it cannot call the LLM.
-broker = Celery(broker=settings.rabbitmq_url)
-broker.conf.task_default_queue = "agent"
+TERMINAL = {"succeeded", "dead", "failed"}
 
 
 def to_status(doc: dict[str, Any]) -> JobStatus:
     return JobStatus(job_id=doc["_id"], **{k: doc[k] for k in ("status", "steps", "answer", "error")})
+
+
+def existing_job(job_id: str) -> dict[str, Any]:
+    doc = mongo.get_job(job_id)
+    if doc is None:
+        raise HTTPException(404, "job not found")
+    return doc
 
 
 @app.post("/jobs", status_code=202)
@@ -34,7 +46,7 @@ def create_job(req: JobRequest) -> JobStatus:
 
     doc = mongo.create_job(job_id, req.query)
     try:
-        broker.send_task("run_agent", args=[job_id])
+        celery.send_task("run_agent", args=[job_id])
     except Exception as exc:
         # Broker down: free the key so the client can retry with the same idempotency key.
         mongo.update_job(job_id, "failed", error=f"enqueue failed: {exc}")
@@ -44,15 +56,51 @@ def create_job(req: JobRequest) -> JobStatus:
 
 
 @app.get("/jobs/{job_id}")
-def get_job(job_id: str) -> JobStatus:
-    doc = mongo.get_job(job_id)
-    if doc is None:
-        raise HTTPException(404, "job not found")
+def get_job(doc: dict[str, Any] = Depends(existing_job)) -> JobStatus:
     return to_status(doc)
 
 
+@app.get("/dlq")
+def dead_letter_queue() -> list[JobStatus]:
+    return [to_status(doc) for doc in mongo.dead_jobs()]
+
+
+@app.post("/jobs/{job_id}/replay", status_code=202)
+def replay_job(doc: dict[str, Any] = Depends(existing_job)) -> JobStatus:
+    job_id = doc["_id"]
+    if not mongo.requeue_dead(job_id):
+        raise HTTPException(409, f"only dead jobs can be replayed; this one is {doc['status']}")
+    try:
+        celery.send_task("run_agent", args=[job_id])
+    except Exception as exc:
+        mongo.update_job(job_id, "dead", error=f"replay enqueue failed: {exc}")
+        raise HTTPException(503, "queue unavailable, retry later") from exc
+    publish_event(job_id, {"type": "status", "status": "queued", "error": None})
+    # The graph resumes from its checkpoint: nodes that finished before the job died are not run again.
+    return to_status(mongo.get_job(job_id) or doc)
+
+
+@app.get("/jobs/{job_id}/events", response_class=EventSourceResponse, dependencies=[Depends(existing_job)])
+async def job_events(job_id: str) -> AsyncIterable[ServerSentEvent]:
+    async with async_client.pubsub() as pubsub:
+        # Subscribe before reading the current status, so no event can slip between the two.
+        await pubsub.subscribe(events_channel(job_id))
+        doc = await run_in_threadpool(mongo.get_job, job_id)
+        assert doc is not None  # existing_job checked it, and jobs are never deleted
+        yield ServerSentEvent(event="status", data={"type": "status", "status": doc["status"], "error": doc["error"]})
+        if doc["status"] in TERMINAL:
+            return
+        async for message in pubsub.listen():
+            if message["type"] != "message":
+                continue
+            event = json.loads(message["data"])
+            yield ServerSentEvent(event=event["type"], data=event)
+            if event["type"] == "status" and event["status"] in TERMINAL:
+                return
+
+
 def check_rabbitmq() -> None:
-    with broker.connection_for_write() as conn:
+    with celery.connection_for_write() as conn:
         conn.ensure_connection(max_retries=1)
 
 

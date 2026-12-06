@@ -9,7 +9,7 @@ START ─▶ router ─────┼─ tool ─────▶ tool_agent (Gi
                      └─ direct ────────────────────────────────────────────┘
 ```
 
-Status: **Phase 2** (real agents). Phases 3–4 add retries, dead-lettering, crash-resume tests and the full README.
+Status: **Phase 3** (reliability). Phase 4 adds the automated test suite and the full README.
 
 ## Run
 
@@ -23,6 +23,9 @@ curl localhost:8000/health
 curl -X POST localhost:8000/jobs -H 'content-type: application/json' \
   -d '{"query": "Explain at-least-once delivery.", "idempotency_key": "demo-1"}'
 curl localhost:8000/jobs/<job_id>
+curl -N localhost:8000/jobs/<job_id>/events      # live server-sent events until the job finishes
+curl localhost:8000/dlq                          # dead jobs
+curl -X POST localhost:8000/jobs/<job_id>/replay # dead -> queued; resumes from the last finished node
 ```
 
 Example queries, one per route:
@@ -49,3 +52,13 @@ RabbitMQ management UI: http://localhost:15672 (guest/guest).
 - **Tool agent:** `search_github_issues` is a `@tool` with a Pydantic schema. The repo name must match `owner/name` before it reaches the URL, because an LLM wrote it. `tool_choice` forces the call, so the node always makes exactly one LLM call and one HTTP call (10 s timeout).
 - **Grounded writer:** on `retrieve` and `tool` it answers only from the sources and cites `[path:start-end]` or the issue URL. If the sources don't cover the question, it returns exactly `I don't know based on the available sources.`
 - **Execution tracking:** `@tracked(name)` records each node run (timing, `ok`/`error`, error text) with a Mongo `$push`, and records failures too. It deliberately doesn't use `functools.wraps`: LangGraph passes `config` (which holds the job id) only to functions whose signature has it.
+- **Retries:** `is_transient()` decides. Model errors use LangChain's provider-neutral `is_retryable` flag (429, 5xx, timeouts, connection errors). httpx errors are transient on 429, 5xx, connection and timeout errors, and on GitHub's 403 with `x-ratelimit-remaining: 0`. Transient errors are re-raised as `TransientError`, the only type `autoretry_for` covers, with exponential backoff, full jitter, a 60 s cap and 5 retries. SDK retries are off (`max_retries=0`), so Celery is the only layer that retries.
+- **Dead-lettering:** after the last retry, or at once for an error no retry can fix (a poison message, such as a validation error), the job becomes `dead` and the task raises `Reject(requeue=False)`. With `acks_late`, RabbitMQ re-routes the message through the `dlx` exchange into `agent.dead`. Mongo is the source of truth: `GET /dlq` reads it, and replay re-enqueues from it. `agent.dead` stays as an audit trail, so a replayed job's old message remains there.
+- **Replay:** an atomic `dead → queued` compare-and-set, so two concurrent replays can't enqueue a job twice (the second gets 409).
+- **Resume, not restart:** every retry, redelivery and replay resumes from the LangGraph checkpoint. Verified: a worker SIGKILLed during `writer` came back with `resuming from checkpoint, next=["writer"]`; `router` and `retriever` did not run again.
+- **LLM-result cache:** each node's LLM output is stored at `llm:{job_id}:{node}` (24 h). The checkpoint covers nodes that finished; the cache covers a node that got its LLM answer and then failed. Measured: a tool failing 6 times in a row cost 2 Gemini calls, not 12.
+- **Time limits:** soft 120 s (raised inside the task, treated as transient), hard 150 s. `recursion_limit=12` stops graph loops; the time limits stop calls that hang.
+- **Events:** nodes and status changes publish to the Redis channel `job:{id}`. `GET /jobs/{id}/events` uses FastAPI's built-in SSE with async Redis, so a client doesn't hold a thread. It subscribes before reading the current status from Mongo, so no event falls between the two, and it closes when the job finishes.
+- **Logs:** every line is JSON with `job_id` and `node`, taken from context variables set by the task and the node wrapper. Celery's own logs are formatted the same way, through its `setup_logging` signal.
+- **Fake model:** `LLM_MODEL=fake` (with `FAKE_ROUTE` and `FAKE_LLM_DELAY_S`) runs the whole pipeline without a key. It's used to time a worker kill and to produce invalid router output.
+- **Upgrading from Phase 2:** the `agent` queue gained a dead-letter argument, and RabbitMQ refuses to redeclare a queue with different arguments. Stop `api` and `worker`, run `docker compose exec rabbitmq rabbitmqctl delete_queue agent`, then start them again.

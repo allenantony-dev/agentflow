@@ -4,7 +4,7 @@ import httpx
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from agents.llm import get_llm
+from agents.llm import cached_llm_call, get_llm
 from agents.state import AgentState
 from app.config import settings
 from store.tracking import tracked
@@ -27,7 +27,7 @@ def search_github_issues(repo: str, query: str, limit: int = 5) -> list[dict[str
     if settings.github_token:
         headers["Authorization"] = f"Bearer {settings.github_token}"
     response = httpx.get(
-        "https://api.github.com/search/issues",
+        f"{settings.github_api_url}/search/issues",
         params={"q": f"{query} repo:{repo} is:issue", "per_page": limit},
         headers=headers,
         timeout=10,
@@ -41,7 +41,10 @@ def search_github_issues(repo: str, query: str, limit: int = 5) -> list[dict[str
 
 @tracked("tool_agent")
 def tool_agent(state: AgentState) -> AgentState:
-    llm = get_llm().bind_tools([search_github_issues], tool_choice="search_github_issues")
-    message = llm.invoke([("system", PROMPT), ("human", state["query"])])
-    issues = search_github_issues.invoke(message.tool_calls[0]["args"])  # tool_choice forces exactly this call
-    return {"issues": issues}
+    def choose_args() -> dict[str, Any]:
+        llm = get_llm().bind_tools([search_github_issues], tool_choice="search_github_issues")
+        message = llm.invoke([("system", PROMPT), ("human", state["query"])])
+        return message.tool_calls[0]["args"]  # tool_choice forces exactly this call
+
+    # If GitHub fails, the retry reuses the cached arguments and only repeats the HTTP call.
+    return {"issues": search_github_issues.invoke(cached_llm_call(choose_args))}

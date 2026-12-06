@@ -9,6 +9,11 @@ class Settings(BaseSettings):
     embedding_dim: int = 768  # must match embedding_model; it fixes the vector column size
     ollama_url: str = "http://ollama:11434"
     github_token: str | None = None  # optional: raises GitHub search from 10 to 30 requests/min
+    github_api_url: str = "https://api.github.com"  # point it somewhere unreachable to simulate a failing tool
+
+    # Used only when LLM_MODEL=fake (tests and demos without an API key or quota).
+    fake_route: str = "direct"
+    fake_llm_delay_s: float = 0.0
 
     rabbitmq_url: str = "amqp://guest:guest@rabbitmq:5672//"
     redis_url: str = "redis://redis:6379/0"

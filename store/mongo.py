@@ -40,3 +40,13 @@ def update_job(job_id: str, status: Status, **fields: Any) -> None:
 
 def push_step(job_id: str, step: dict[str, Any]) -> None:
     jobs().update_one({"_id": job_id}, {"$push": {"steps": step}})
+
+
+def requeue_dead(job_id: str) -> bool:
+    """Atomically move a dead job back to queued. Only one of two concurrent replays can win."""
+    result = jobs().update_one({"_id": job_id, "status": "dead"}, {"$set": {"status": "queued", "error": None}})
+    return result.modified_count == 1
+
+
+def dead_jobs(limit: int = 100) -> list[dict[str, Any]]:
+    return list(jobs().find({"status": "dead"}).sort("created_at", -1).limit(limit))

@@ -1,6 +1,6 @@
 from typing import Any
 
-from agents.llm import get_llm
+from agents.llm import cached_llm_call, get_llm
 from agents.state import AgentState
 from store.tracking import tracked
 
@@ -28,6 +28,6 @@ def writer(state: AgentState) -> AgentState:
     else:
         sources = format_chunks(state["chunks"]) if state["route"] == "retrieve" else format_issues(state["issues"])
         messages = [("system", GROUNDED_PROMPT), ("human", f"Sources:\n{sources or '(none)'}\n\nQuestion: {query}")]
-    answer = get_llm().invoke(messages).text
+    answer: str = cached_llm_call(lambda: get_llm().invoke(messages).text)
     # Models sometimes wrap the refusal in extra words; the contract is the exact sentence.
     return {"answer": IDK if IDK in answer else answer}
