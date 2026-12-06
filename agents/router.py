@@ -4,9 +4,10 @@ from pydantic import BaseModel, Field
 
 from agents.llm import get_llm
 from agents.state import AgentState
+from store.tracking import tracked
 
 PROMPT = """Pick the route that best answers the user's query.
-- retrieve: questions about the indexed code and docs (how something is implemented, where it lives).
+- retrieve: questions about the AgentFlow project's own code and docs (how it works, where something is implemented).
 - tool: questions about GitHub issues (open bugs, reported problems, issue status).
 - direct: anything else: general knowledge, definitions, small talk."""
 
@@ -16,6 +17,7 @@ class RouteDecision(BaseModel):
     reason: str = Field(description="One short sentence explaining the choice.")
 
 
+@tracked("router")
 def router(state: AgentState) -> AgentState:
     decision = get_llm().with_structured_output(RouteDecision).invoke(
         [("system", PROMPT), ("human", state["query"])]

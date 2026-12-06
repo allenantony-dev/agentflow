@@ -1,13 +1,15 @@
+x-deps: &deps
+  rabbitmq: { condition: service_healthy }
+  redis: { condition: service_healthy }
+  postgres: { condition: service_healthy }
+  mongo: { condition: service_healthy }
+
+# api, worker and ingest share one image. Only api builds it; the others must not try to pull it from a registry.
 x-app: &app
-  build: .
-  image: agentflow:latest  # api and worker share one image
+  image: agentflow:latest
+  pull_policy: never
   env_file: .env
   restart: unless-stopped
-  depends_on:
-    rabbitmq: { condition: service_healthy }
-    redis: { condition: service_healthy }
-    postgres: { condition: service_healthy }
-    mongo: { condition: service_healthy }
 
 services:
   rabbitmq:
@@ -46,15 +48,39 @@ services:
       interval: 5s
       retries: 20
 
+  ollama:
+    image: ollama/ollama
+    volumes: [ollama:/root/.ollama]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 20
+
+  # One-shot: indexes this repo's own code and docs for the retriever, then exits.
+  ingest:
+    <<: *app
+    command: python -m rag.ingest /app
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+      ollama: { condition: service_healthy }
+
   api:
     <<: *app
+    build: .
+    pull_policy: build
     command: uvicorn app.api:app --host 0.0.0.0 --port 8000
     ports: ["8000:8000"]
+    depends_on: *deps
 
   worker:
     <<: *app
     command: celery -A worker.celery_app worker --loglevel=INFO --concurrency=2
+    depends_on:
+      <<: *deps
+      ingest: { condition: service_completed_successfully }
 
 volumes:
   pgdata:
   mongodata:
+  ollama:

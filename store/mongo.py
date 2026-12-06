@@ -36,3 +36,7 @@ def get_job(job_id: str) -> dict[str, Any] | None:
 
 def update_job(job_id: str, status: Status, **fields: Any) -> None:
     jobs().update_one({"_id": job_id}, {"$set": {"status": status, **fields}})
+
+
+def push_step(job_id: str, step: dict[str, Any]) -> None:
+    jobs().update_one({"_id": job_id}, {"$push": {"steps": step}})

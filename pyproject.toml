@@ -14,17 +14,19 @@ dependencies = [
     "langgraph==1.2.25",
     "langchain==1.5.2",
     "langchain-google-genai==4.5.4",
+    "langchain-ollama==1.2.0",
     "langgraph-checkpoint-postgres==3.2.1",
     "psycopg[binary]==3.3.9",
     "psycopg-pool==3.3.3",
+    "httpx==0.29.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest==9.2.0", "httpx==0.29.0"]
+dev = ["pytest==9.2.0"]
 
 [build-system]
 requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["app", "worker", "agents", "store"]
+packages = ["app", "worker", "agents", "store", "rag"]

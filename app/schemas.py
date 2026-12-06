@@ -1,4 +1,5 @@
-from typing import Any, Literal
+from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -10,9 +11,18 @@ class JobRequest(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=200)
 
 
+class Step(BaseModel):
+    node: str
+    started_at: datetime
+    ended_at: datetime
+    duration_ms: int
+    status: Literal["ok", "error"]
+    error: str | None = None
+
+
 class JobStatus(BaseModel):
     job_id: str
     status: Status
-    steps: list[dict[str, Any]] = []
+    steps: list[Step] = []
     answer: str | None = None
     error: str | None = None
