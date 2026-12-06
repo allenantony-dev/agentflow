@@ -1,5 +1,7 @@
 # AgentFlow
 
+[![CI](https://github.com/allenantony-dev/agentflow/actions/workflows/ci.yml/badge.svg)](https://github.com/allenantony-dev/agentflow/actions/workflows/ci.yml)
+
 An asynchronous, event-driven multi-agent AI service. A request to `POST /jobs` returns at once with a job ID. The job
 travels over RabbitMQ to a Celery worker, which runs a LangGraph workflow: a router sends each question to a hybrid-search
 RAG retriever, a GitHub tool-calling agent or straight to a writer, and the writer answers with citations. The project is
@@ -54,7 +56,7 @@ flowchart LR
 - **router:** `with_structured_output(RouteDecision)`. Pydantic validates the route, which must be `retrieve`, `tool` or `direct`.
 - **retriever:** embeds the question. Takes the top 20 by pgvector cosine distance and the top 20 by Postgres `ts_rank`, fuses them with Reciprocal Rank Fusion (k=60) and keeps 5 chunks.
 - **tool_agent:** forced tool call to `search_github_issues(repo, query, limit)`, a `@tool` with a Pydantic schema. httpx with a 10 s timeout.
-- **writer:** on `retrieve` and `tool`, answers only from the sources and cites `[path:start-end]` or the issue URL. If the sources don't cover the question, it replies exactly `I don't know based on the available sources.`
+- **writer:** on `retrieve` and `tool`, answers only from the sources and cites `[path:start-end]` or the issue URL. The model sees the sources numbered `[S1]`…`[S5]` and cites only those IDs; code swaps each ID for its real label, so a citation can't be invented (see [Evaluation](#evaluation)). If the sources don't cover the question, it replies exactly `I don't know based on the available sources.`
 - Every node is wrapped by `@tracked`, which records a step (timing, status, error), writes a JSON log line and publishes a live event. Every LLM call goes through a per-job, per-node Redis cache. LangGraph checkpoints the state to Postgres after each node.
 
 ## Run it
@@ -145,20 +147,74 @@ docker compose up -d --build
 ```
 
 ```
-tests/test_reliability.py::test_idempotency PASSED                       [ 10%]
-tests/test_reliability.py::test_worker_crash PASSED                      [ 20%]
-tests/test_reliability.py::test_dlq PASSED                               [ 30%]
-tests/test_reliability.py::test_router_validation PASSED                 [ 40%]
-tests/test_reliability.py::test_datastore_outage PASSED                  [ 50%]
-tests/test_rrf.py::test_rrf_rewards_agreement PASSED                     [ 60%]
-tests/test_rrf.py::test_rrf_scores PASSED                                [ 70%]
-tests/test_rrf.py::test_rrf_single_ranking_keeps_order PASSED            [ 80%]
-tests/test_rrf.py::test_rrf_empty PASSED                                 [ 90%]
-tests/test_rrf.py::test_rrf_k_controls_rank_vs_agreement PASSED          [100%]
-================== 10 passed, 17 warnings in 66.83s (0:01:06) ==================
+tests/test_reliability.py::test_idempotency PASSED                       [  7%]
+tests/test_reliability.py::test_worker_crash PASSED                      [ 14%]
+tests/test_reliability.py::test_dlq PASSED                               [ 21%]
+tests/test_reliability.py::test_router_validation PASSED                 [ 28%]
+tests/test_reliability.py::test_datastore_outage PASSED                  [ 35%]
+tests/test_rrf.py::test_rrf_rewards_agreement PASSED                     [ 42%]
+tests/test_rrf.py::test_rrf_scores PASSED                                [ 50%]
+tests/test_rrf.py::test_rrf_single_ranking_keeps_order PASSED            [ 57%]
+tests/test_rrf.py::test_rrf_empty PASSED                                 [ 64%]
+tests/test_rrf.py::test_rrf_k_controls_rank_vs_agreement PASSED          [ 71%]
+tests/test_writer.py::test_ids_become_labels PASSED                      [ 78%]
+tests/test_writer.py::test_grouped_ids_split_into_one_label_each PASSED  [ 85%]
+tests/test_writer.py::test_unknown_id_is_left_for_the_eval_to_flag PASSED [ 92%]
+tests/test_writer.py::test_other_brackets_untouched PASSED               [100%]
+================== 14 passed, 17 warnings in 68.12s (0:01:08) ==================
 ```
 
 The 17 warnings are deprecation notices from third-party libraries running on Python 3.14 (the image uses 3.12).
+
+## Evaluation
+
+`evals/questions.jsonl` holds 44 labeled questions: 21 `retrieve` (17 answerable, each with the file that holds the
+answer and its key facts, plus 4 the corpus can't answer), 10 `tool` and 13 `direct`, 6 of them deliberately ambiguous.
+`evals/run.py` runs the real router, retriever and writer on them. Answers are checked by code, not by an LLM judge.
+Full output: [evals/results.md](evals/results.md).
+
+```bash
+docker compose run --rm --no-deps -T worker python -m evals.run > evals/results.md   # ~65 LLM calls, ~5 min on the free tier
+```
+
+| What | Result |
+|---|---|
+| Routing accuracy | **44/44** |
+| Retrieval recall@5: vector / full-text / hybrid | 0.88 / 0.76 / **0.94** |
+| Retrieval MRR: vector / full-text / hybrid | 0.60 / 0.48 / **0.63** |
+| Answers correct (all key facts, valid citations, no wrong refusal) | **16/17** |
+| "I don't know" on questions the corpus can't answer | 4/4 |
+| Citations that point to a source the writer was given | 60/60 |
+
+The one wrong answer comes from retrieval. For "which statuses can a job have", `app/schemas.py` ranks 14th, so the
+writer never sees `running` and leaves it out.
+
+**What the eval found.**
+
+1. **The writer made up citations.** The first run scored 7/17 correct answers and only 10 of 45 valid citations. The
+   writer was citing narrower line ranges than the chunks it was given (`worker/tasks.py:58-67` inside the chunk
+   `51-100`). The chunks carry no line numbers, so those ranges were guesses. A prompt telling it not to do that changed
+   nothing. The fix was structural: the sources are numbered `[S1]`…`[S5]`, the model cites only those IDs, and code
+   swaps each ID for its real label.
+2. **The eval was leaking into its own corpus.** Ingest indexed every `.md` file, including `evals/results.md`, which
+   holds the eval's questions and past answers. In 8 of 21 retrieve questions, that file was in the top 5 chunks given
+   to the writer, so run 3's 17/17 couldn't be trusted. `evals/` is now excluded from ingest, and the numbers above come
+   from a clean run.
+
+| Run | Correct answers | Valid citations | |
+|---|---|---|---|
+| 1. Labels in the prompt | 7/17 | 10/45 | |
+| 2. Plus "never write your own line numbers" | 6/17 | 10/32 | |
+| 3. Source IDs, resolved by code | 17/17 | 64/64 | discarded: the corpus included the eval's own results |
+| 4. Source IDs, clean corpus | **16/17** | **60/60** | |
+
+**Retrieval.** On the clean corpus (this repo, 33 chunks), hybrid search beats both single searches on recall@5 and
+MRR. On earlier versions of the corpus, vector-only search matched it on recall@5. With 17 questions, one question
+changes recall by 0.06, so treat these differences as small.
+
+**Caveats.** The 44 questions were written by the project's author. Key facts are substring checks. A "valid citation"
+means the cited chunk was given to the writer, not that it supports the claim. The labels for ambiguous questions are a
+judgment call. CI runs the retrieval part (no LLM calls) as a gate: hybrid recall@5 must stay at or above 0.8.
 
 ## Design trade-offs
 
@@ -191,7 +247,7 @@ dependency on LangGraph's checkpoint format. The checkpoint doesn't cover a node
 - **Pub/sub drops events nobody is listening for.** The SSE endpoint sends the current status first, but can't send node events it missed. Redis Streams with `Last-Event-ID` would fix that.
 - **Status writes aren't fenced.** If a worker's connection drops while it keeps running, RabbitMQ redelivers the job, and two workers can briefly write the same job. Fix: fencing tokens (conditional updates on a version number).
 - **Celery retries wait inside the worker.** A message waiting out its backoff is held unacked in the worker. At scale, retry queues (where the delay is a message TTL that dead-letters back to the main queue) are better.
-- **Retrieval:** fixed 50-line chunks with no overlap; ingest re-embeds everything at startup (fine for this repo, not for a large corpus); citations aren't checked against the sources (the writer once misquoted `>= 500` as "505 or higher").
+- **Retrieval:** fixed 50-line chunks with no overlap; ingest re-embeds everything at startup (fine for this repo, not for a large corpus); a citation is guaranteed to point to a source the writer was given, but not that the source supports the claim (the writer once misquoted `>= 500` as "505 or higher").
 - **Tool output is untrusted.** Issue bodies go into the writer's prompt. The damage is limited: the writer has no tools, and bodies are cut to 500 characters.
 - **Not tested:** the Celery time limits, a real LLM 429, and GitHub's rate-limit 403.
 
@@ -211,5 +267,6 @@ worker/    celery_app.py (queues, dead-letter exchange, limits), tasks.py (run_a
 agents/    graph.py, state.py, router.py, retriever.py, tools.py, writer.py, llm.py (model + cache), fake_llm.py
 rag/       ingest.py (chunk, embed, load)
 store/     redis.py, mongo.py, postgres.py, tracking.py (steps, status, events)
-tests/     test_reliability.py, test_rrf.py, github_stub/
+tests/     test_reliability.py, test_rrf.py, test_writer.py, github_stub/
+evals/     questions.jsonl (44 labeled questions), run.py, results.md
 ```

@@ -1,0 +1,44 @@
+{"id": "r-duplicates", "question": "How does AgentFlow prevent duplicate jobs when a client sends the same request twice?", "route": "retrieve", "sources": ["app/api.py"], "facts": [["NX"], ["idempotency"]]}
+{"id": "r-redelivery-settings", "question": "Which Celery settings make AgentFlow redeliver a job when a worker crashes?", "route": "retrieve", "sources": ["worker/celery_app.py"], "facts": [["acks_late"], ["reject_on_worker_lost"]]}
+{"id": "r-retry-policy", "question": "How many times does AgentFlow retry a failed job, and how does it space out the retries?", "route": "retrieve", "sources": ["worker/tasks.py"], "facts": [["5", "five"], ["backoff"], ["jitter"]]}
+{"id": "r-transient", "question": "How does AgentFlow decide whether an error is worth retrying?", "route": "retrieve", "sources": ["worker/tasks.py"], "facts": [["is_transient"], ["429"]]}
+{"id": "r-hybrid", "question": "How does the AgentFlow retriever combine vector search with full-text search?", "route": "retrieve", "sources": ["agents/retriever.py"], "facts": [["RRF", "Reciprocal Rank Fusion"]]}
+{"id": "r-rrf-k", "question": "What value of k does AgentFlow use for Reciprocal Rank Fusion?", "route": "retrieve", "sources": ["agents/retriever.py"], "facts": [["60"]]}
+{"id": "r-chunk-size", "question": "How many lines are in each chunk that AgentFlow's ingest creates?", "route": "retrieve", "sources": ["rag/ingest.py"], "facts": [["50"]]}
+{"id": "r-embedding-model", "question": "Which embedding model does AgentFlow use for RAG?", "route": "retrieve", "sources": ["app/config.py", "rag/ingest.py"], "facts": [["nomic-embed-text"]]}
+{"id": "r-poison", "question": "In AgentFlow, what happens to a job whose router output fails Pydantic validation?", "route": "retrieve", "sources": ["worker/tasks.py"], "facts": [["dead"]]}
+{"id": "r-llm-cache", "question": "Where does AgentFlow cache LLM results, and what is the cache key?", "route": "retrieve", "sources": ["agents/llm.py"], "facts": [["llm:"], ["Redis"]]}
+{"id": "r-resume", "question": "How does an AgentFlow worker resume a job after a crash instead of starting over?", "route": "retrieve", "sources": ["worker/tasks.py"], "facts": [["checkpoint"]]}
+{"id": "r-github-timeout", "question": "What HTTP timeout does AgentFlow's GitHub issue search tool use?", "route": "retrieve", "sources": ["agents/tools.py"], "facts": [["10"]]}
+{"id": "r-events", "question": "How does the AgentFlow API stream live job progress to clients?", "route": "retrieve", "sources": ["app/api.py"], "facts": [["SSE", "server-sent"], ["Redis", "pub"]]}
+{"id": "r-replay-409", "question": "What does AgentFlow's replay endpoint return when the job is not dead?", "route": "retrieve", "sources": ["app/api.py"], "facts": [["409"]]}
+{"id": "r-statuses", "question": "Which statuses can an AgentFlow job have?", "route": "retrieve", "sources": ["app/schemas.py"], "facts": [["queued"], ["running"], ["succeeded"], ["failed"], ["dead"]]}
+{"id": "r-time-limits", "question": "What soft and hard time limits does the AgentFlow Celery worker use?", "route": "retrieve", "sources": ["worker/celery_app.py"], "facts": [["120"], ["150"]]}
+{"id": "r-tsquery-or", "question": "Why does AgentFlow's full-text search replace & with | in the tsquery?", "route": "retrieve", "sources": ["agents/retriever.py"], "facts": [["OR", "any word", "any of the words"]]}
+{"id": "u-oauth", "question": "How does AgentFlow authenticate users with OAuth?", "route": "retrieve", "sources": [], "facts": [], "answerable": false}
+{"id": "u-kubernetes", "question": "Which Kubernetes Helm chart values does AgentFlow expose?", "route": "retrieve", "sources": [], "facts": [], "answerable": false}
+{"id": "u-graphql", "question": "What does AgentFlow's GraphQL schema look like?", "route": "retrieve", "sources": [], "facts": [], "answerable": false}
+{"id": "u-billing", "question": "How does AgentFlow bill customers for each request?", "route": "retrieve", "sources": [], "facts": [], "answerable": false}
+{"id": "t-fastapi-leak", "question": "Are there open issues about memory leaks in fastapi/fastapi?", "route": "tool"}
+{"id": "t-celery-ack", "question": "Find GitHub issues in celery/celery about tasks being acknowledged twice.", "route": "tool"}
+{"id": "t-rabbit-redelivery", "question": "Has anyone reported redelivery bugs in rabbitmq/rabbitmq-server?", "route": "tool"}
+{"id": "t-httpx-http2", "question": "Show me bug reports about HTTP/2 in encode/httpx.", "route": "tool"}
+{"id": "t-langgraph-checkpoint", "question": "Which issues in langchain-ai/langgraph discuss slow Postgres checkpointing?", "route": "tool"}
+{"id": "t-pgvector-hnsw", "question": "Is there a GitHub issue about HNSW index build time in pgvector/pgvector?", "route": "tool"}
+{"id": "t-redis-timeout", "question": "List issues mentioning timeouts in redis/redis-py.", "route": "tool"}
+{"id": "t-psycopg-pool", "question": "Any reported problems with connection pools in psycopg/psycopg?", "route": "tool"}
+{"id": "t-pydantic-literal", "question": "Check the pydantic/pydantic issue tracker for validation errors with Literal types.", "route": "tool"}
+{"id": "t-uv-startup", "question": "Are people complaining about slow startup in the astral-sh/uv issues?", "route": "tool"}
+{"id": "d-dlq", "question": "What is a dead-letter queue?", "route": "direct"}
+{"id": "d-backoff", "question": "Explain exponential backoff with jitter.", "route": "direct", "ambiguous": true}
+{"id": "d-delivery", "question": "What is the difference between at-least-once and exactly-once delivery?", "route": "direct"}
+{"id": "d-hnsw", "question": "What does HNSW stand for?", "route": "direct"}
+{"id": "d-greeting", "question": "Hi, how are you today?", "route": "direct"}
+{"id": "d-capital", "question": "What is the capital of Japan?", "route": "direct"}
+{"id": "d-idempotency-key", "question": "Explain what an idempotency key is.", "route": "direct", "ambiguous": true}
+{"id": "d-rrf", "question": "What is Reciprocal Rank Fusion?", "route": "direct", "ambiguous": true}
+{"id": "d-haiku", "question": "Write a haiku about message queues.", "route": "direct"}
+{"id": "d-binary-search", "question": "What is the time complexity of binary search?", "route": "direct"}
+{"id": "d-rabbit-kafka", "question": "Compare RabbitMQ and Kafka in two sentences.", "route": "direct", "ambiguous": true}
+{"id": "d-vector-db", "question": "What is a vector database?", "route": "direct", "ambiguous": true}
+{"id": "d-celery-retries", "question": "How should I configure retries in a Celery task?", "route": "direct", "ambiguous": true}

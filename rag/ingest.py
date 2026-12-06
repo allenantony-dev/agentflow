@@ -13,6 +13,9 @@ from agents.llm import get_embeddings
 from app.config import settings
 
 EXTENSIONS = {".md", ".py", ".go"}
+# The eval's own questions and results must never be in the corpus it grades: a measured leak put
+# evals/results.md in the top 5 for 8 of 21 eval questions before this was excluded.
+EXCLUDED_DIRS = {"evals"}
 CHUNK_LINES = 50
 DOC_PREFIX = "search_document: "  # nomic-embed-text expects a task prefix on documents and queries
 
@@ -37,7 +40,7 @@ Chunk = tuple[str, int, int, str]  # path, start_line, end_line, content
 def chunk_folder(root: Path) -> list[Chunk]:
     chunks: list[Chunk] = []
     for path in sorted(root.rglob("*")):
-        if path.suffix not in EXTENSIONS or not path.is_file():
+        if path.suffix not in EXTENSIONS or not path.is_file() or EXCLUDED_DIRS & set(path.relative_to(root).parts):
             continue
         lines = path.read_text(errors="replace").splitlines()
         for start in range(0, len(lines), CHUNK_LINES):
